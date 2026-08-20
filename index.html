@@ -1,0 +1,1724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Grouped Metric Matrix</title>
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/@sigmacomputing/plugin@1.2.0/dist/umd/sigmacomputing-plugin.umd.js"></script>
+  <style>
+    :root {
+      --pos: #1a7f37;
+      --neg: #c0392b;
+      --ink: #1f2933;
+      --muted: #78838d;
+      --line: #d5d9de;
+      --gap: #ffffff;
+      --accent: #2f6fed;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: var(--ink);
+      background: #fff;
+      -webkit-font-smoothing: antialiased;
+    }
+    #app { display: flex; flex-direction: column; height: 100vh; }
+
+    /* ---------- toolbar (edit mode only) ---------- */
+    #toolbar {
+      display: none; align-items: center; gap: 8px; flex-wrap: wrap;
+      padding: 7px 10px; border-bottom: 1px solid var(--line);
+      background: #fafbfc; flex: 0 0 auto; font-size: 12.5px;
+    }
+    #toolbar.show { display: flex; }
+    #toolbar .spacer { flex: 1; }
+    #toolbar .hint { color: var(--muted); font-size: 11.5px; }
+    button.tb {
+      font: inherit; font-size: 12.5px; border: 1px solid var(--line);
+      background: #fff; color: var(--ink); padding: 5px 10px;
+      border-radius: 6px; cursor: pointer;
+    }
+    button.tb:hover { background: #f0f2f5; }
+    button.tb.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.tb.primary:hover { background: #285cc4; }
+    button.tb.danger { color: var(--neg); border-color: #eec3bd; }
+    button.tb:disabled { opacity: .45; cursor: default; }
+
+    /* ---------- title bar ---------- */
+    #titlebar {
+      flex: 0 0 auto; padding: 9px 14px; font-weight: 700; font-size: 16px;
+      text-align: center; background: #f0f0f0;
+    }
+    #titlebar.clickable { cursor: pointer; }
+    #titlebar .sub { display: block; font-weight: 400; font-size: 11.5px; opacity: .8; margin-top: 2px; }
+    #context {
+      flex: 0 0 auto; display: none; gap: 22px; flex-wrap: wrap;
+      padding: 7px 14px; background: #ebebeb; font-size: 12px;
+    }
+    #context.show { display: flex; }
+    #context .k { color: #5c6672; font-size: 11px; }
+    #context .v { color: var(--ink); font-size: 12.5px; }
+
+    /* ---------- table ---------- */
+    #scroll { flex: 1 1 auto; overflow: auto; padding: 8px 10px 14px; }
+    table.mx { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+    table.mx th, table.mx td {
+      border-right: 2px solid var(--gap);
+      border-bottom: 2px solid var(--gap);
+      padding: 6px 8px; text-align: center; vertical-align: middle;
+      background: #fff;
+    }
+    table.mx thead th { position: sticky; z-index: 3; }
+    table.mx thead tr.r1 th { top: 0; }
+    table.mx thead tr.r2 th { top: var(--h1, 40px); }
+    th.grp { font-weight: 700; font-size: 13px; background: #d9d9d9; }
+    th.grp .note { display: block; font-weight: 400; font-size: 10.5px; opacity: .85; margin-top: 1px; }
+    th.col { font-weight: 700; font-size: 11.5px; line-height: 1.25; background: #ececec; }
+    th.col .cmp { display: block; font-weight: 400; font-size: 10px; opacity: .75; }
+    th.corner { background: #fff; border-right-color: var(--gap); }
+    th.corner, td.band, th.band, td.lab, th.lab {
+      position: sticky; left: 0; z-index: 4; background: #fff;
+    }
+    td.lab, th.lab { z-index: 2; }
+    thead th.lab, thead th.corner { z-index: 6; }
+    td.band {
+      writing-mode: vertical-rl; transform: rotate(180deg);
+      font-weight: 700; font-size: 12px; letter-spacing: .02em;
+      padding: 8px 4px; white-space: nowrap;
+    }
+    td.band.flat { writing-mode: horizontal-tb; transform: none; }
+    td.lab { text-align: left; font-weight: 500; padding-left: 12px; }
+    tr.total td { font-weight: 600; }
+    tr.grand td { font-weight: 700; }
+    td.cell .v { display: block; font-size: 13px; line-height: 1.2; }
+    td.cell .c { display: block; font-size: 11px; line-height: 1.25; margin-top: 1px; }
+    td.cell.inline .v, td.cell.inline .c { display: inline; font-size: 12.5px; }
+    td.cell.inline .c { margin-left: 5px; }
+    td.cmpcell .c { font-size: 11.5px; }
+    .up { color: var(--pos); }
+    .dn { color: var(--neg); }
+    .flat0 { color: var(--muted); }
+    td.clickable, th.clickable { cursor: pointer; }
+    tr.pick.sel td { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .edith { outline: 1px dashed #9aa7b4; outline-offset: -2px; }
+    .ord {
+      display: inline-block; font-size: 10px; color: #5c6672; cursor: pointer;
+      padding: 0 2px; user-select: none;
+    }
+    .ord:hover { color: var(--accent); }
+    .addbtn {
+      border: 1px dashed var(--line); background: #fff; color: var(--muted);
+      border-radius: 6px; cursor: pointer; font: inherit; font-size: 11px; padding: 3px 7px;
+    }
+    .addbtn:hover { color: var(--accent); border-color: var(--accent); }
+
+    .msg {
+      display: flex; align-items: center; justify-content: center; text-align: center;
+      color: var(--muted); padding: 40px 24px; font-size: 13.5px; height: 100%;
+    }
+    .msg .big { font-size: 15px; color: var(--ink); margin-bottom: 8px; font-weight: 600; }
+    .msg ul { text-align: left; margin: 10px auto 0; max-width: 420px; line-height: 1.7; }
+
+    /* ---------- modal ---------- */
+    #overlay {
+      display: none; position: fixed; inset: 0; background: rgba(20,25,31,.35);
+      align-items: center; justify-content: center; z-index: 50;
+    }
+    #overlay.show { display: flex; }
+    #modal {
+      background: #fff; width: 560px; max-width: calc(100vw - 28px);
+      max-height: calc(100vh - 36px); overflow: auto;
+      border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.25); padding: 16px 18px;
+    }
+    #modal.wide { width: 720px; }
+    #modal h3 { margin: 0 0 12px; font-size: 15px; }
+    #modal .sec {
+      font-size: 10.5px; font-weight: 700; color: var(--muted); text-transform: uppercase;
+      letter-spacing: .04em; margin: 14px 0 6px; border-top: 1px solid #eef0f2; padding-top: 10px;
+    }
+    #modal .sec.first { margin-top: 2px; border-top: 0; padding-top: 0; }
+    #modal .row { display: flex; gap: 10px; }
+    #modal .row > * { flex: 1 1 0; min-width: 0; }
+    #modal .field { margin-bottom: 10px; }
+    #modal label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+    #modal input[type=text], #modal input[type=number], #modal select, #modal textarea {
+      width: 100%; font: inherit; font-size: 12.5px; padding: 5px 7px;
+      border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink);
+    }
+    #modal textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+    #modal .clr { display: flex; gap: 6px; align-items: center; }
+    #modal .clr input[type=color] { width: 30px; height: 27px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: #fff; }
+    #modal .chk { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink); margin-bottom: 10px; }
+    #modal .chk input { margin: 0; }
+    #modal .note { font-size: 11px; color: var(--muted); margin: -4px 0 10px; line-height: 1.45; }
+    #modal .acts { display: flex; gap: 8px; margin-top: 16px; }
+    #modal .acts .spacer { flex: 1; }
+    #modal .lst { border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+    #modal .lst .it {
+      display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+      border-bottom: 1px solid #eef0f2; font-size: 12.5px;
+    }
+    #modal .lst .it:last-child { border-bottom: 0; }
+    #modal .lst .it .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); flex: 0 0 auto; }
+    #modal .lst .it .nm { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #modal .lst .it button { font: inherit; font-size: 11px; border: 1px solid var(--line); background: #fff; border-radius: 5px; padding: 2px 7px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="toolbar">
+      <strong style="font-size:12px">Matrix setup</strong>
+      <button class="tb" data-tb="general">Title &amp; rows</button>
+      <button class="tb" data-tb="groups">Column groups</button>
+      <button class="tb" data-tb="addcol">Add metric</button>
+      <button class="tb" data-tb="autofill">Auto-fill from source</button>
+      <button class="tb" data-tb="json">JSON</button>
+      <span class="spacer"></span>
+      <span class="hint">Click any header to edit it</span>
+    </div>
+    <div id="titlebar"></div>
+    <div id="context"></div>
+    <div id="scroll"><div class="msg">Loading…</div></div>
+  </div>
+
+  <div id="overlay"><div id="modal">
+    <h3 id="modal-title"></h3>
+    <div id="modal-body"></div>
+    <div class="acts" id="modal-acts"></div>
+  </div></div>
+
+  <script>
+  (function () {
+    "use strict";
+
+    /* =====================================================================
+       Grouped Metric Matrix — a Sigma plugin.
+
+       Sources a table/pivot element that has 1-2 attribute columns and any
+       number of metric columns, and renders the "driver matrix" layout:
+         * rows grouped automatically by attribute 1 (vertical band) then
+           attribute 2, with optional per-group subtotal + grand total rows,
+         * metrics arranged into named, colour-coded column groups,
+         * every metric cell showing a value plus a comparison (variance,
+           % change or delta) with direction arrows and good/bad colouring,
+         * per-column number formatting incl. compact + SI units.
+
+       All of that lives in one JSON blob stored in the element's config
+       (the "JSON settings" pattern) and is edited from inside the plugin.
+       ===================================================================== */
+
+    var SDK = window.SigmaPlugin ||
+      (window.sigmaComputing && window.sigmaComputing.plugin) ||
+      window["@sigmacomputing/plugin"];
+
+    var scrollEl = document.getElementById("scroll");
+    var titleEl = document.getElementById("titlebar");
+    var ctxEl = document.getElementById("context");
+    var toolbar = document.getElementById("toolbar");
+    var overlay = document.getElementById("overlay");
+
+    if (!SDK || !SDK.client) {
+      scrollEl.innerHTML = '<div class="msg"><div><div class="big">Plugin SDK failed to load</div>' +
+        "The Sigma plugin script could not be reached. Reload the workbook; if it persists, " +
+        "check that the plugin URL is publicly accessible.</div></div>";
+      return;
+    }
+    var client = SDK.client;
+
+    /* ============================ editor panel ============================ */
+    /* `config`..`config4` hold one JSON document, split across keys because a
+       single config text entry stops loading somewhere past ~6 KB. */
+    client.config.configureEditorPanel([
+      { name: "source", type: "element", label: "Source (table or pivot)" },
+      { name: "columns", type: "column", source: "source", allowMultiple: true,
+        label: "Columns (managed by the plugin)" },
+      { name: "rowVar", type: "variable", allowedTypes: ["text"], label: "Row click → variable (optional)" },
+      { name: "groupVar", type: "variable", allowedTypes: ["text"], label: "Row click → group variable (optional)" },
+      { name: "onSelect", type: "action-trigger", label: "Row click → action (optional)" },
+      { name: "config", type: "text", label: "Matrix config 1/4 (JSON — managed by the plugin)", defaultValue: "" },
+      { name: "config2", type: "text", label: "Matrix config 2/4", defaultValue: "" },
+      { name: "config3", type: "text", label: "Matrix config 3/4", defaultValue: "" },
+      { name: "config4", type: "text", label: "Matrix config 4/4", defaultValue: "" },
+      { name: "editMode", type: "toggle", label: "Edit mode" }
+    ]);
+
+    /* ============================== defaults ============================== */
+    var CHUNK_KEYS = ["config", "config2", "config3", "config4"];
+    var CHUNK_SIZE = 4000;
+
+    var DEFAULTS = {
+      version: 1,
+      title: "",
+      titleBg: "#FFE100",
+      titleFg: "#1f2933",
+      subtitle: "",
+      contextCols: [],
+      groupCol: "",
+      rowCol: "",
+      rowHeader: "",
+      rowOrder: "data",        // data | alpha | metric
+      rowOrderCol: "",         // matrix column id when rowOrder = metric
+      rowOrderDir: "desc",
+      groupOrder: "data",      // data | alpha
+      showGroupTotals: true,
+      totalLabel: "Total",
+      showGrandTotal: false,
+      grandLabel: "Grand total",
+      bandBg: "#e4e4e4",
+      bandFg: "#1f2933",
+      bandRotate: true,
+      labelBg: "#f7f7f7",
+      totalBg: "#ebebeb",
+      labelWidth: 150,
+      colWidth: 112,
+      groups: [],              // [{id,name,note,bg,fg,cellBg}]
+      cols: []                 // see COL_DEFAULTS
+    };
+    var COL_DEFAULTS = {
+      id: "", col: "", label: "", group: "",
+      agg: "first",            // how the rows of one row-group collapse to a value
+      totalAgg: "sum",         // sum | avg | wavg | min | max | raw | none
+      weightCol: "",           // source column used when totalAgg = wavg
+      bg: "", headBg: "", fg: "", align: "center", width: 0, hide: false,
+      fmt: { type: "auto", decimals: null, prefix: "", suffix: "", scale: 1 },
+      comp: {
+        mode: "none",          // none | col | pct | delta
+        col: "",
+        agg: "first",
+        totalAgg: "",          // blank = follow the metric's totalAgg
+        fmt: { type: "auto", decimals: 1, prefix: "", suffix: "", scale: 1 },
+        good: "up",            // up | down | none
+        arrows: true,
+        asColumn: false,
+        inline: false,
+        label: "vs. prior"
+      }
+    };
+
+    /* =============================== state =============================== */
+    var CONFIG = {};            // editor-panel config
+    var COLUMNS = {};           // colId -> {name, columnType, format}
+    var DATA = {};              // colId -> value[]
+    var S = clone(DEFAULTS);    // the matrix settings document
+    var MODEL = null;
+    var unsubData = null, unsubCols = null, curSource = null;
+    var AGG_CACHE = {};
+    var selectedRow = null;
+    var demoMode = false;
+    var sawConfig = false;
+
+    /* ============================== helpers ============================== */
+    function clone(o) { return JSON.parse(JSON.stringify(o)); }
+    function uid(p) { return (p || "c") + Math.random().toString(36).slice(2, 8); }
+    function esc(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    function numOf(v) {
+      if (v == null || v === "") return null;
+      var n = typeof v === "number" ? v : parseFloat(v);
+      return isNaN(n) ? null : n;
+    }
+    function colName(id) { return (COLUMNS[id] && COLUMNS[id].name) || id || ""; }
+    function byId(list, id) {
+      for (var i = 0; i < (list || []).length; i++) if (list[i].id === id) return list[i];
+      return null;
+    }
+    function idx(list, id) {
+      for (var i = 0; i < (list || []).length; i++) if (list[i].id === id) return i;
+      return -1;
+    }
+    function fill(o, d) {
+      // deep-fill missing keys from defaults (one level of nested objects)
+      var out = clone(d);
+      Object.keys(o || {}).forEach(function (k) {
+        var v = o[k];
+        if (v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" && !Array.isArray(out[k])) {
+          out[k] = Object.assign({}, out[k], v);
+        } else out[k] = v;
+      });
+      return out;
+    }
+
+    /* ============================= formatting ============================= */
+    var FORMAT_TYPES = [
+      { v: "auto", t: "Auto (column's Sigma format)" },
+      { v: "number", t: "Number" },
+      { v: "currency", t: "Currency ($)" },
+      { v: "percent", t: "Percent (value × 100)" },
+      { v: "compact", t: "Compact (K / M / B / T)" },
+      { v: "si", t: "SI units (k / M / G / T)" }
+    ];
+    function fmtFixed(v, dec, grp) {
+      var opts = { useGrouping: grp !== false };
+      if (dec == null) opts.maximumFractionDigits = 2;
+      else { opts.minimumFractionDigits = dec; opts.maximumFractionDigits = dec; }
+      return v.toLocaleString("en-US", opts);
+    }
+    function compactStr(v, dec, si) {
+      var d = dec == null ? 1 : dec;
+      var u = si ? ["", "k", "M", "G", "T"] : ["", "K", "M", "B", "T"];
+      var a = Math.abs(v), i = 0;
+      while (a >= 1000 && i < 4) { a = a / 1000; i++; }
+      return fmtFixed(a, i === 0 ? (dec == null ? 0 : dec) : d, true) + u[i];
+    }
+    // Parse the display hints out of a Sigma column format string ("$#,##0.0" etc).
+    function parseFmt(f) {
+      var out = { prefix: "", suffix: "", decimals: null, percent: false, compact: false, thousands: false };
+      if (!f) return out;
+      if (f.indexOf("$") >= 0) out.prefix = "$";
+      if (f.indexOf(",") >= 0) out.thousands = true;
+      if (f.indexOf("%") >= 0) { out.percent = true; out.suffix = "%"; }
+      if (/[sS]$/.test(f)) out.compact = true;
+      var m = f.match(/\.(\d+)/);
+      if (m) out.decimals = m[1].length ? parseInt(m[1], 10) : null;
+      var m2 = f.match(/\.(0+|#+)/);
+      if (m2) out.decimals = m2[1].length;
+      return out;
+    }
+    // Format using the source column's own Sigma format.
+    function fmtAuto(colId, raw) {
+      var num = numOf(raw);
+      if (num == null) return raw == null ? null : String(raw);
+      var meta = COLUMNS[colId] || {};
+      var f = meta.format || {};
+      var p = parseFmt(f.format || "");
+      if (f.type === "currency") { p.prefix = "$"; p.thousands = true; }
+      if (f.type === "percent") { p.percent = true; p.suffix = "%"; }
+      if (f.type === "number") p.thousands = true;
+      var val = p.percent ? num * 100 : num;
+      var neg = val < 0; if (neg) val = Math.abs(val);
+      var body = p.compact ? compactStr(val, p.decimals, false) : fmtFixed(val, p.decimals, p.thousands);
+      return (neg ? "-" : "") + p.prefix + body + p.suffix;
+    }
+    // spec: {type, decimals, prefix, suffix, scale}
+    function fmtVal(raw, spec, colId) {
+      if (raw == null || raw === "") return null;
+      var spec2 = spec || {};
+      var type = spec2.type || "auto";
+      var n = numOf(raw);
+      if (n == null) return String(raw);
+      var scale = numOf(spec2.scale);
+      if (scale != null && scale !== 1 && scale !== 0) n = n * scale;
+      if (type === "auto") {
+        if (colId && (COLUMNS[colId] || {}).format) {
+          var a = fmtAuto(colId, n);
+          if (a != null) return (spec2.prefix || "") + a + (spec2.suffix || "");
+        }
+        type = "number";
+      }
+      var dec = spec2.decimals;
+      dec = (dec === "" || dec == null) ? null : parseInt(dec, 10);
+      if (isNaN(dec)) dec = null;
+      var pre = spec2.prefix || "", suf = spec2.suffix || "";
+      var neg = n < 0, v = Math.abs(n), body;
+      if (type === "percent") {
+        body = fmtFixed(v * 100, dec == null ? 1 : dec, true);
+        if (!suf) suf = "%";
+      } else if (type === "compact") {
+        body = compactStr(v, dec, false);
+      } else if (type === "si") {
+        body = compactStr(v, dec, true);
+      } else if (type === "currency") {
+        if (!pre) pre = "$";
+        body = fmtFixed(v, dec == null ? 2 : dec, true);
+      } else {
+        body = fmtFixed(v, dec, true);
+      }
+      return (neg ? "-" : "") + pre + body + suf;
+    }
+
+    /* ============================ aggregation ============================ */
+    var AGGS = [
+      { v: "first", t: "First (pre-aggregated metric)" },
+      { v: "sum", t: "Sum" }, { v: "avg", t: "Average" },
+      { v: "min", t: "Min" }, { v: "max", t: "Max" },
+      { v: "count", t: "Count" }, { v: "countDistinct", t: "Count distinct" },
+      { v: "last", t: "Last" }
+    ];
+    var TOTAL_AGGS = [
+      { v: "sum", t: "Sum of rows" },
+      { v: "avg", t: "Average of rows" },
+      { v: "wavg", t: "Weighted average of rows" },
+      { v: "min", t: "Min of rows" }, { v: "max", t: "Max of rows" },
+      { v: "raw", t: "Re-aggregate the group's raw rows" },
+      { v: "none", t: "Leave blank" }
+    ];
+    // Aggregate one source column over a list of row indexes.
+    function aggIdx(colId, rows, agg) {
+      if (!colId || !rows || !rows.length) return null;
+      var arr = DATA[colId];
+      if (!arr) return null;
+      agg = agg || "first";
+      var key = colId + "|" + agg + "|" + rows.length + "|" + rows[0] + "|" + rows[rows.length - 1];
+      if (Object.prototype.hasOwnProperty.call(AGG_CACHE, key)) return AGG_CACHE[key];
+      var out = null, i, v;
+      if (agg === "first" || agg === "last") {
+        var order = agg === "first" ? rows : rows.slice().reverse();
+        for (i = 0; i < order.length; i++) {
+          v = arr[order[i]];
+          if (v != null && v !== "") { out = v; break; }
+        }
+      } else if (agg === "count") {
+        var c = 0;
+        for (i = 0; i < rows.length; i++) { v = arr[rows[i]]; if (v != null && v !== "") c++; }
+        out = c;
+      } else if (agg === "countDistinct") {
+        var set = {};
+        for (i = 0; i < rows.length; i++) { v = arr[rows[i]]; if (v != null && v !== "") set[String(v)] = 1; }
+        out = Object.keys(set).length;
+      } else {
+        var sum = 0, n = 0, mn = Infinity, mx = -Infinity;
+        for (i = 0; i < rows.length; i++) {
+          var x = numOf(arr[rows[i]]);
+          if (x == null) continue;
+          sum += x; n++; if (x < mn) mn = x; if (x > mx) mx = x;
+        }
+        if (n) out = agg === "avg" ? sum / n : agg === "min" ? mn : agg === "max" ? mx : sum;
+      }
+      AGG_CACHE[key] = out;
+      return out;
+    }
+    // Roll child row values up into a subtotal / grand total.
+    function rollup(colId, ctx, agg, totalAgg, weightCol) {
+      var mode = totalAgg || "sum";
+      if (mode === "none") return null;
+      if (mode === "raw") return aggIdx(colId, ctx.rows, agg);
+      var vals = [], wts = [], i, v, w;
+      for (i = 0; i < ctx.kids.length; i++) {
+        v = numOf(aggIdx(colId, ctx.kids[i].rows, agg));
+        if (v == null) continue;
+        w = weightCol ? numOf(aggIdx(weightCol, ctx.kids[i].rows, agg)) : 1;
+        if (w == null) w = 0;
+        vals.push(v); wts.push(w);
+      }
+      if (!vals.length) return null;
+      var sum = 0, mn = Infinity, mx = -Infinity, wsum = 0, wtot = 0;
+      for (i = 0; i < vals.length; i++) {
+        sum += vals[i];
+        if (vals[i] < mn) mn = vals[i];
+        if (vals[i] > mx) mx = vals[i];
+        wsum += vals[i] * wts[i]; wtot += wts[i];
+      }
+      if (mode === "avg") return sum / vals.length;
+      if (mode === "wavg") return wtot ? wsum / wtot : sum / vals.length;
+      if (mode === "min") return mn;
+      if (mode === "max") return mx;
+      return sum;
+    }
+    // One number for one source column in one matrix context (row / subtotal / grand total).
+    function valueOf(colId, ctx, cd, which) {
+      if (!colId) return null;
+      var agg = which === "comp" ? (cd.comp.agg || cd.agg) : cd.agg;
+      if (!ctx.isTotal) return aggIdx(colId, ctx.rows, agg);
+      var tAgg = which === "comp" ? (cd.comp.totalAgg || cd.totalAgg) : cd.totalAgg;
+      return rollup(colId, ctx, agg, tAgg, cd.weightCol);
+    }
+
+    /* ============================ row grouping ============================ */
+    function rowCount() {
+      var n = 0;
+      Object.keys(DATA).forEach(function (k) {
+        var a = DATA[k];
+        if (a && a.length > n) n = a.length;
+      });
+      return n;
+    }
+    function dims() {
+      var d = [];
+      if (S.groupCol) d.push(S.groupCol);
+      if (S.rowCol && S.rowCol !== S.groupCol) d.push(S.rowCol);
+      return d;
+    }
+    function labelOf(colId, i) {
+      var arr = DATA[colId];
+      var v = arr ? arr[i] : null;
+      if (v == null || v === "") return "(blank)";
+      return String(v);
+    }
+    // Build the two-level row structure straight from the delivered rows —
+    // the two attributes drive it, there is nothing to configure per row.
+    function buildModel() {
+      var n = rowCount();
+      var d = dims();
+      var band = d.length > 1 ? d[0] : "";
+      var leaf = d.length > 1 ? d[1] : (d.length === 1 ? d[0] : "");
+      var groups = [], gmap = {};
+      var i;
+      for (i = 0; i < n; i++) {
+        var gk = band ? labelOf(band, i) : " all";
+        var g = gmap[gk];
+        if (!g) {
+          g = gmap[gk] = { key: gk, label: band ? gk : "", kids: [], kmap: {}, rows: [] };
+          groups.push(g);
+        }
+        g.rows.push(i);
+        var rk = leaf ? labelOf(leaf, i) : "All";
+        var r = g.kmap[rk];
+        if (!r) { r = g.kmap[rk] = { key: rk, label: rk, rows: [] }; g.kids.push(r); }
+        r.rows.push(i);
+      }
+      // ---- ordering ----
+      if (S.groupOrder === "alpha") {
+        groups.sort(function (a, b) { return a.key.localeCompare(b.key); });
+      }
+      var sortCd = S.rowOrder === "metric" ? byId(S.cols, S.rowOrderCol) : null;
+      groups.forEach(function (g) {
+        if (S.rowOrder === "alpha") {
+          g.kids.sort(function (a, b) { return a.key.localeCompare(b.key); });
+        } else if (sortCd) {
+          var dir = S.rowOrderDir === "asc" ? 1 : -1;
+          g.kids.sort(function (a, b) {
+            var av = numOf(valueOf(sortCd.col, { rows: a.rows, isTotal: false }, sortCd, "main"));
+            var bv = numOf(valueOf(sortCd.col, { rows: b.rows, isTotal: false }, sortCd, "main"));
+            if (av == null && bv == null) return 0;
+            if (av == null) return 1;
+            if (bv == null) return -1;
+            return (av - bv) * dir;
+          });
+        }
+      });
+      MODEL = { groups: groups, band: band, leaf: leaf, rowN: n };
+      return MODEL;
+    }
+
+    /* ============================== rendering ============================== */
+    function visibleCols() {
+      return (S.cols || []).filter(function (c) { return !c.hide; });
+    }
+    function hasComp(cd) { return !!(cd.comp && cd.comp.mode && cd.comp.mode !== "none"); }
+    function span(cd) { return hasComp(cd) && cd.comp.asColumn ? 2 : 1; }
+    function colBg(cd) {
+      if (cd.bg) return cd.bg;
+      var g = byId(S.groups, cd.group);
+      return (g && g.cellBg) || "";
+    }
+    function headBg(cd) {
+      if (cd.headBg) return cd.headBg;
+      var g = byId(S.groups, cd.group);
+      return (g && g.bg) || cd.bg || "";
+    }
+    function styleAttr(pairs) {
+      var out = pairs.filter(function (p) { return p[1]; })
+        .map(function (p) { return p[0] + ":" + p[1]; }).join(";");
+      return out ? ' style="' + out + '"' : "";
+    }
+
+    // Value + comparison strings for one cell, plus the good/bad direction.
+    function cellData(cd, ctx) {
+      var raw = valueOf(cd.col, ctx, cd, "main");
+      var main = fmtVal(raw, cd.fmt, cd.col);
+      var out = { main: main == null ? DASH : main, comp: null, dir: 0 };
+      if (!hasComp(cd)) return out;
+      var c = cd.comp, cv = null;
+      if (c.mode === "col") {
+        cv = numOf(valueOf(c.col, ctx, cd, "comp"));
+      } else {
+        var prior = numOf(valueOf(c.col, ctx, cd, "comp"));
+        var cur = numOf(raw);
+        if (prior != null && cur != null) {
+          cv = c.mode === "pct" ? (prior === 0 ? null : (cur - prior) / prior) : (cur - prior);
+        }
+      }
+      if (cv == null) { out.comp = DASH; return out; }
+      var spec = c.fmt;
+      if (c.mode === "pct" && (!spec || !spec.type || spec.type === "auto")) {
+        spec = {
+          type: "percent",
+          decimals: spec && spec.decimals != null ? spec.decimals : 1,
+          prefix: (spec && spec.prefix) || "",
+          suffix: (spec && spec.suffix) || "",
+          scale: 1
+        };
+      }
+      var txt = fmtVal(cv, spec, c.mode === "col" ? c.col : cd.col);
+      if (txt == null) txt = DASH;
+      var neg = cv < 0;
+      if (c.arrows !== false) {
+        txt = txt.replace(/^-/, "");                       // the arrow carries the sign
+        txt = (cv === 0 ? "" : neg ? ARROW_DN : ARROW_UP) + txt;
+      }
+      out.comp = txt;
+      out.dir = (cv === 0 || c.good === "none") ? 0 : (neg ? -1 : 1) * (c.good === "down" ? -1 : 1);
+      return out;
+    }
+    function dirClass(d) { return d > 0 ? "up" : d < 0 ? "dn" : "flat0"; }
+
+    function cellsHtml(cols, ctx, isTotal) {
+      var html = "";
+      cols.forEach(function (cd) {
+        var cv = cellData(cd, ctx);
+        var bg = isTotal ? (S.totalBg || colBg(cd)) : colBg(cd);
+        var st = styleAttr([["background", bg], ["color", cd.fg], ["text-align", cd.align]]);
+        var wide = hasComp(cd) && cd.comp.asColumn;
+        var inline = hasComp(cd) && cd.comp.inline && !wide;
+        html += '<td class="cell' + (inline ? " inline" : "") + '"' + st + ">" +
+          '<span class="v">' + esc(cv.main) + "</span>" +
+          (hasComp(cd) && !wide
+            ? '<span class="c ' + dirClass(cv.dir) + '">' + esc(cv.comp || "") + "</span>"
+            : "") +
+          "</td>";
+        if (wide) {
+          html += '<td class="cell cmpcell"' + st + '><span class="c ' + dirClass(cv.dir) + '">' +
+            esc(cv.comp || "") + "</span></td>";
+        }
+      });
+      return html;
+    }
+
+    function render() {
+      var edit = !!CONFIG.editMode;
+      toolbar.classList.toggle("show", edit);
+
+      // ---- title + context strip ----
+      titleEl.style.display = (S.title || S.subtitle || edit) ? "" : "none";
+      titleEl.style.background = S.titleBg || "#f0f0f0";
+      titleEl.style.color = S.titleFg || "";
+      titleEl.className = edit ? "clickable" : "";
+      titleEl.innerHTML = esc(S.title || (edit ? "Click to set a title" : "")) +
+        (S.subtitle ? '<span class="sub">' + esc(S.subtitle) + "</span>" : "");
+
+      var ctxIds = (S.contextCols || []).filter(Boolean);
+      ctxEl.classList.toggle("show", ctxIds.length > 0);
+      ctxEl.innerHTML = ctxIds.map(function (id) {
+        var arr = DATA[id] || [];
+        var v = null;
+        for (var i = 0; i < arr.length; i++) {
+          if (arr[i] != null && arr[i] !== "") { v = arr[i]; break; }
+        }
+        return '<div><div class="k">' + esc(colName(id)) + '</div><div class="v">' +
+          esc(v == null ? DASH : String(v)) + "</div></div>";
+      }).join("");
+
+      var cols = visibleCols();
+      if (!CONFIG.source && !demoMode) {
+        return empty("Pick a source element", [
+          "Build a table or pivot with 1-2 attribute columns and your metrics.",
+          "Select it as the plugin's Source in the editor panel.",
+          "Switch on Edit mode, then use Auto-fill to lay the matrix out."
+        ]);
+      }
+      if (!cols.length) {
+        return empty("No metrics configured yet", [
+          "Turn on Edit mode in the editor panel.",
+          "Use Auto-fill from source to add every metric in the element,",
+          "or add them one at a time and group / colour / format each one."
+        ]);
+      }
+      if (!MODEL || !MODEL.groups.length) {
+        return empty("No rows", ["The source element returned no rows for the configured attributes."]);
+      }
+
+      var m = MODEL;
+      var showBand = !!m.band;
+      var showTotals = S.showGroupTotals && showBand;
+
+      var h = '<table class="mx"><thead>';
+
+      // ---- header row 1: column groups ----
+      h += '<tr class="r1">';
+      h += '<th class="corner" colspan="' + (showBand ? 2 : 1) + '" rowspan="2"' +
+        styleAttr([["min-width", (S.labelWidth || 150) + "px"], ["background", S.labelBg]]) + ">" +
+        esc(S.rowHeader || "") + "</th>";
+      var i = 0;
+      while (i < cols.length) {
+        var gid = cols[i].group || "";
+        var g = byId(S.groups, gid);
+        var cs = 0, j = i;
+        while (j < cols.length && (cols[j].group || "") === gid) { cs += span(cols[j]); j++; }
+        if (g) {
+          h += '<th class="grp' + (edit ? " clickable edith" : "") + '" colspan="' + cs +
+            '" data-grp="' + esc(g.id) + '"' +
+            styleAttr([["background", g.bg], ["color", g.fg]]) + ">" +
+            (edit ? '<span class="ord" data-gmove="-1" data-grp="' + esc(g.id) + '">' + CH_LEFT + "</span> " : "") +
+            esc(g.name || "(unnamed group)") +
+            (edit ? ' <span class="ord" data-gmove="1" data-grp="' + esc(g.id) + '">' + CH_RIGHT + "</span>" : "") +
+            (g.note ? '<span class="note">' + esc(g.note) + "</span>" : "") +
+            "</th>";
+        } else {
+          h += '<th class="grp" colspan="' + cs + '" style="background:#fff"></th>';
+        }
+        i = j;
+      }
+      if (edit) {
+        h += '<th class="grp" rowspan="2" style="background:#fff">' +
+          '<button class="addbtn" data-tb="addcol">+ metric</button></th>';
+      }
+      h += "</tr>";
+
+      // ---- header row 2: the metric headers ----
+      h += '<tr class="r2">';
+      cols.forEach(function (cd) {
+        var w = cd.width || S.colWidth || 112;
+        h += '<th class="col' + (edit ? " clickable edith" : "") + '" data-col="' + esc(cd.id) + '"' +
+          styleAttr([["background", headBg(cd)], ["color", cd.fg], ["min-width", w + "px"],
+            ["max-width", (w + 70) + "px"]]) + ">" +
+          (edit ? '<span class="ord" data-move="-1" data-col="' + esc(cd.id) + '">' + CH_LEFT + "</span> " : "") +
+          esc(cd.label || colName(cd.col)) +
+          (edit ? ' <span class="ord" data-move="1" data-col="' + esc(cd.id) + '">' + CH_RIGHT + "</span>" : "") +
+          (hasComp(cd) && !cd.comp.asColumn && cd.comp.label
+            ? '<span class="cmp">' + esc(cd.comp.label) + "</span>" : "") +
+          "</th>";
+        if (hasComp(cd) && cd.comp.asColumn) {
+          h += '<th class="col' + (edit ? " clickable edith" : "") + '" data-col="' + esc(cd.id) + '"' +
+            styleAttr([["background", headBg(cd)], ["color", cd.fg], ["min-width", "80px"]]) + ">" +
+            esc(cd.comp.label || "vs. prior") + "</th>";
+        }
+      });
+      h += "</tr></thead><tbody>";
+
+      // ---- body ----
+      m.groups.forEach(function (g) {
+        var bandSpan = g.kids.length + (showTotals ? 1 : 0);
+        g.kids.forEach(function (r, ri) {
+          var sel = selectedRow === g.key + "" + r.key;
+          h += '<tr class="pick' + (sel ? " sel" : "") + '" data-g="' + esc(g.key) + '" data-r="' + esc(r.key) + '">';
+          if (showBand && ri === 0) {
+            h += '<td class="band' + (S.bandRotate === false ? " flat" : "") + '" rowspan="' + bandSpan + '"' +
+              styleAttr([["background", S.bandBg], ["color", S.bandFg]]) + ">" + esc(g.label) + "</td>";
+          }
+          h += '<td class="lab"' + styleAttr([["background", S.labelBg],
+            ["min-width", (S.labelWidth || 150) + "px"]]) + ">" + esc(r.label) + "</td>";
+          h += cellsHtml(cols, { rows: r.rows, isTotal: false }, false);
+          if (edit) h += "<td></td>";
+          h += "</tr>";
+        });
+        if (showTotals) {
+          h += '<tr class="total">';
+          h += '<td class="lab"' + styleAttr([["background", S.totalBg || S.labelBg]]) + ">" +
+            esc(S.totalLabel || "Total") + "</td>";
+          h += cellsHtml(cols, { rows: g.rows, kids: g.kids, isTotal: true }, true);
+          if (edit) h += "<td></td>";
+          h += "</tr>";
+        }
+      });
+      if (S.showGrandTotal) {
+        var allRows = [], allKids = [];
+        m.groups.forEach(function (g) {
+          allRows = allRows.concat(g.rows);
+          allKids = allKids.concat(g.kids);
+        });
+        h += '<tr class="total grand">';
+        if (showBand) {
+          h += '<td class="band flat"' + styleAttr([["background", S.bandBg], ["color", S.bandFg]]) + "></td>";
+        }
+        h += '<td class="lab"' + styleAttr([["background", S.totalBg || S.labelBg]]) + ">" +
+          esc(S.grandLabel || "Grand total") + "</td>";
+        h += cellsHtml(cols, { rows: allRows, kids: allKids, isTotal: true }, true);
+        if (edit) h += "<td></td>";
+        h += "</tr>";
+      }
+      h += "</tbody></table>";
+      scrollEl.innerHTML = h;
+
+      // Sticky offsets can only be measured after layout. offsetTop / offsetWidth
+      // are used deliberately: unlike getBoundingClientRect they ignore the sticky
+      // shift, so a scrolled matrix still measures its own header correctly. Getting
+      // this wrong pushes the second header row down over the first data row.
+      var tbl = scrollEl.querySelector("table.mx");
+      var h1a = tbl.querySelector("tr.r1 th.grp"), h1b = tbl.querySelector("tr.r2 th.col");
+      var h1 = (h1a && h1b) ? (h1b.offsetTop - h1a.offsetTop) : 0;
+      tbl.style.setProperty("--h1", (h1 > 0 ? h1 : 40) + "px");
+      var bandCell = showBand ? tbl.querySelector("td.band") : null;
+      var bandW = bandCell ? bandCell.offsetWidth : 0;
+      Array.prototype.forEach.call(tbl.querySelectorAll("td.lab"), function (el) {
+        el.style.left = bandW + "px";
+      });
+    }
+
+    function empty(title, bullets) {
+      scrollEl.innerHTML = '<div class="msg"><div><div class="big">' + esc(title) + "</div>" +
+        (bullets ? "<ul><li>" + bullets.map(esc).join("</li><li>") + "</li></ul>" : "") +
+        "</div></div>";
+    }
+    function renderAll() {
+      try {
+        buildModel();
+        render();
+      } catch (e) {
+        console.error(e);
+        empty("Could not render the matrix", [String((e && e.message) || e)]);
+      }
+    }
+
+    /* ============================== glyphs ============================== */
+    var DASH = "—";        // em dash
+    var ARROW_UP = "▲";
+    var ARROW_DN = "▼";
+    var CH_LEFT = "◀";
+    var CH_RIGHT = "▶";
+
+    /* ========================= config plumbing ========================= */
+    var GROUP_DEFAULTS = { id: "", name: "", note: "", bg: "", fg: "", cellBg: "" };
+
+    function normalize(p) {
+      var out = fill(p || {}, DEFAULTS);
+      out.groups = ((p && p.groups) || []).map(function (g) {
+        var o = Object.assign(clone(GROUP_DEFAULTS), g || {});
+        if (!o.id) o.id = uid("g");
+        return o;
+      });
+      out.cols = ((p && p.cols) || []).map(function (c) {
+        var cd = Object.assign(clone(COL_DEFAULTS), c || {});
+        cd.fmt = Object.assign(clone(COL_DEFAULTS.fmt), (c && c.fmt) || {});
+        cd.comp = Object.assign(clone(COL_DEFAULTS.comp), (c && c.comp) || {});
+        cd.comp.fmt = Object.assign(clone(COL_DEFAULTS.comp.fmt), (c && c.comp && c.comp.fmt) || {});
+        if (!cd.id) cd.id = uid();
+        return cd;
+      });
+      out.contextCols = (out.contextCols || []).filter(Boolean);
+      return out;
+    }
+    function loadSettings(cfg) {
+      var str = CHUNK_KEYS.map(function (k) { return (cfg && cfg[k]) || ""; }).join("");
+      if (!str.trim()) return clone(DEFAULTS);
+      try {
+        return normalize(JSON.parse(str));
+      } catch (e) {
+        console.warn("Bad matrix config JSON:", e);
+        return clone(DEFAULTS);
+      }
+    }
+    // Drop everything that equals the default so the JSON stays small — a single
+    // Sigma config text entry stops loading past ~6 KB, hence also the chunking.
+    function strip(o, d, keep) {
+      var out = {};
+      Object.keys(o || {}).forEach(function (k) {
+        var v = o[k], dv = d ? d[k] : undefined;
+        if (keep && keep.indexOf(k) >= 0) { out[k] = v; return; }
+        if (v && typeof v === "object" && !Array.isArray(v) &&
+            dv && typeof dv === "object" && !Array.isArray(dv)) {
+          var s = strip(v, dv);
+          if (Object.keys(s).length) out[k] = s;
+        } else if (JSON.stringify(v) !== JSON.stringify(dv)) {
+          out[k] = v;
+        }
+      });
+      return out;
+    }
+    function serialize() {
+      var doc = strip(S, DEFAULTS);
+      doc.version = 1;
+      doc.groups = (S.groups || []).map(function (g) { return strip(g, GROUP_DEFAULTS, ["id"]); });
+      doc.cols = (S.cols || []).map(function (c) { return strip(c, COL_DEFAULTS, ["id", "col"]); });
+      if (!doc.groups.length) delete doc.groups;
+      if (!doc.cols.length) delete doc.cols;
+      return doc;
+    }
+    function saveSettings() {
+      var str = JSON.stringify(serialize());
+      if (!demoMode) {
+        var patch = {};
+        for (var i = 0; i < CHUNK_KEYS.length; i++) {
+          patch[CHUNK_KEYS[i]] = str.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+        }
+        if (str.length > CHUNK_KEYS.length * CHUNK_SIZE) {
+          console.warn("Matrix config is " + str.length + " bytes — over the " +
+            CHUNK_KEYS.length * CHUNK_SIZE + " byte budget. Trim labels or columns.");
+        }
+        client.config.set(patch);
+        syncColumns();
+      }
+      renderAll();
+    }
+
+    // Every source column the matrix touches has to be registered on the
+    // `columns` entry, otherwise Sigma delivers no data for it.
+    function referencedColumns() {
+      var set = {};
+      function add(c) { if (c) set[c] = 1; }
+      add(S.groupCol); add(S.rowCol);
+      (S.contextCols || []).forEach(add);
+      (S.cols || []).forEach(function (cd) {
+        add(cd.col); add(cd.weightCol);
+        if (cd.comp && cd.comp.mode !== "none") add(cd.comp.col);
+      });
+      return Object.keys(set);
+    }
+    function declaredColumns() {
+      var c = CONFIG.columns;
+      return Array.isArray(c) ? c.filter(Boolean) : (c ? [c] : []);
+    }
+    function syncColumns() {
+      var want = referencedColumns();
+      var have = declaredColumns();
+      var missing = want.filter(function (x) { return have.indexOf(x) < 0; });
+      if (!missing.length) return;
+      try {
+        client.config.setKey("columns", have.concat(missing));
+      } catch (e) {
+        console.warn("column auto-register failed:", e);
+      }
+    }
+
+    /* ============================ source columns ============================ */
+    function isMetric(id) {
+      var t = String((COLUMNS[id] || {}).columnType || "").toLowerCase();
+      return t === "number" || t === "integer" || t === "float" || t === "decimal";
+    }
+    function sourceColumns(kind) {
+      return Object.keys(COLUMNS).filter(function (id) {
+        return kind === "metric" ? isMetric(id) : kind === "attr" ? !isMetric(id) : true;
+      });
+    }
+
+    /* ============================== modal shell ============================== */
+    var modalEl = document.getElementById("modal");
+    var modalTitle = document.getElementById("modal-title");
+    var modalBody = document.getElementById("modal-body");
+    var modalActs = document.getElementById("modal-acts");
+    var modalHandlers = [];
+
+    function openModal(title, body, actions, wide) {
+      modalEl.classList.toggle("wide", !!wide);
+      modalTitle.textContent = title;
+      modalBody.innerHTML = body;
+      modalHandlers = actions || [];
+      modalActs.innerHTML = modalHandlers.map(function (a, i) {
+        if (a.spacer) return '<span class="spacer"></span>';
+        return '<button class="tb ' + (a.cls || "") + '" data-act="' + i + '">' + esc(a.label) + "</button>";
+      }).join("");
+      overlay.classList.add("show");
+      bindColorInputs();
+    }
+    function closeModal() { overlay.classList.remove("show"); modalHandlers = []; }
+    modalActs.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-act]");
+      if (!b) return;
+      var a = modalHandlers[parseInt(b.getAttribute("data-act"), 10)];
+      if (a && a.fn) a.fn();
+    });
+    overlay.addEventListener("mousedown", function (e) { if (e.target === overlay) closeModal(); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && overlay.classList.contains("show")) closeModal();
+    });
+
+    /* ============================= field helpers ============================= */
+    function sec(t, first) { return '<div class="sec' + (first ? " first" : "") + '">' + esc(t) + "</div>"; }
+    function row() {
+      return '<div class="row">' + Array.prototype.slice.call(arguments).join("") + "</div>";
+    }
+    function note(t) { return '<div class="note">' + esc(t) + "</div>"; }
+    function fText(id, label, val, ph) {
+      return '<div class="field"><label>' + esc(label) + '</label><input type="text" id="' + id +
+        '" value="' + esc(val == null ? "" : val) + '" placeholder="' + esc(ph || "") + '"></div>';
+    }
+    function fNum(id, label, val, ph) {
+      return '<div class="field"><label>' + esc(label) + '</label><input type="number" id="' + id +
+        '" value="' + (val == null || val === "" ? "" : esc(val)) + '" placeholder="' + esc(ph || "") + '"></div>';
+    }
+    function fSel(id, label, opts, val) {
+      return '<div class="field"><label>' + esc(label) + '</label><select id="' + id + '">' +
+        opts.map(function (o) {
+          return '<option value="' + esc(o.v) + '"' + (String(o.v) === String(val == null ? "" : val) ? " selected" : "") +
+            ">" + esc(o.t) + "</option>";
+        }).join("") + "</select></div>";
+    }
+    function fClr(id, label, val) {
+      return '<div class="field"><label>' + esc(label) + '</label><div class="clr">' +
+        '<input type="color" data-clr="' + id + '" value="' + esc(val || "#ffffff") + '">' +
+        '<input type="text" id="' + id + '" value="' + esc(val || "") + '" placeholder="none"></div></div>';
+    }
+    function fChk(id, label, on) {
+      return '<label class="chk"><input type="checkbox" id="' + id + '"' + (on ? " checked" : "") + "> " +
+        esc(label) + "</label>";
+    }
+    function bindColorInputs() {
+      Array.prototype.forEach.call(modalBody.querySelectorAll("input[data-clr]"), function (sw) {
+        var txt = document.getElementById(sw.getAttribute("data-clr"));
+        if (!txt) return;
+        sw.addEventListener("input", function () { txt.value = sw.value; });
+        txt.addEventListener("input", function () {
+          if (/^#[0-9a-fA-F]{6}$/.test(txt.value.trim())) sw.value = txt.value.trim();
+        });
+      });
+    }
+    function v(id) {
+      var el = document.getElementById(id);
+      return el ? el.value.trim() : "";
+    }
+    function vn(id) {
+      var s = v(id);
+      if (s === "") return null;
+      var n = parseFloat(s);
+      return isNaN(n) ? null : n;
+    }
+    function vc(id) {
+      var el = document.getElementById(id);
+      return !!(el && el.checked);
+    }
+    function opt(list, blank) {
+      var out = blank ? [{ v: "", t: blank }] : [];
+      return out.concat(list);
+    }
+    function srcOpts(kind) {
+      return sourceColumns(kind).map(function (id) { return { v: id, t: colName(id) }; });
+    }
+    function grpOpts() {
+      return (S.groups || []).map(function (g) { return { v: g.id, t: g.name || "(unnamed)" }; });
+    }
+    function mxColOpts() {
+      return (S.cols || []).map(function (c) { return { v: c.id, t: c.label || colName(c.col) }; });
+    }
+    function fmtFields(p, spec) {
+      spec = spec || {};
+      return sec("Number format") +
+        row(
+          fSel(p + "-type", "Type", FORMAT_TYPES, spec.type || "auto"),
+          fNum(p + "-dec", "Decimals", spec.decimals, "auto")
+        ) +
+        row(
+          fText(p + "-pre", "Prefix", spec.prefix, ""),
+          fText(p + "-suf", "Suffix", spec.suffix, "e.g. pp"),
+          fNum(p + "-scl", "Multiply by", spec.scale == null ? 1 : spec.scale, "1")
+        ) +
+        note("Compact gives 5.5K / 5.5M / 5.5B; SI units gives 5.5k / 5.5M / 5.5G. " +
+          "Percent multiplies by 100. Use Multiply by 100 with the suffix \"pp\" for a " +
+          "percentage-point variance stored as a fraction.");
+    }
+    function readFmt(p) {
+      var scl = vn(p + "-scl");
+      return {
+        type: v(p + "-type"),
+        decimals: vn(p + "-dec"),
+        prefix: document.getElementById(p + "-pre").value,
+        suffix: document.getElementById(p + "-suf").value,
+        scale: scl == null ? 1 : scl
+      };
+    }
+
+    /* ============================ column editor ============================ */
+    var COMP_MODES = [
+      { v: "none", t: "No comparison" },
+      { v: "col", t: "Show a variance column as-is" },
+      { v: "pct", t: "% change vs. a comparison column" },
+      { v: "delta", t: "Difference vs. a comparison column" }
+    ];
+    var GOOD = [
+      { v: "up", t: "Up is good (green)" },
+      { v: "down", t: "Down is good (green)" },
+      { v: "none", t: "Neutral (never coloured)" }
+    ];
+    var LAYOUTS = [
+      { v: "below", t: "Under the value" },
+      { v: "inline", t: "Beside the value" },
+      { v: "column", t: "Its own column" }
+    ];
+    var ALIGNS = [{ v: "center", t: "Center" }, { v: "right", t: "Right" }, { v: "left", t: "Left" }];
+
+    function openColEditor(id) {
+      var cd = byId(S.cols, id);
+      if (!cd) return;
+      var layout = cd.comp.asColumn ? "column" : cd.comp.inline ? "inline" : "below";
+      var body =
+        sec("Metric", true) +
+        row(
+          fSel("k-col", "Source column", opt(srcOpts("metric").concat(srcOpts("attr")),
+            "— pick a column —"), cd.col),
+          fSel("k-grp", "Column group", opt(grpOpts(), "— none —"), cd.group)
+        ) +
+        fText("k-lab", "Header label", cd.label, colName(cd.col)) +
+        row(
+          fSel("k-agg", "Rows collapse with", AGGS, cd.agg),
+          fSel("k-tagg", "Total rows use", TOTAL_AGGS, cd.totalAgg)
+        ) +
+        fSel("k-wcol", "Weight column (weighted average)", opt(srcOpts("metric"), "— none —"), cd.weightCol) +
+        note("Sigma hands the plugin the source element's underlying rows, so a metric that is " +
+          "already aggregated in the element repeats on every row of its group: keep " +
+          "\"First\". Use Sum / Average only for raw row-level values.") +
+        fmtFields("k-fmt", cd.fmt) +
+        sec("Comparison") +
+        fSel("k-cmode", "Comparison", COMP_MODES, cd.comp.mode) +
+        row(
+          fSel("k-ccol", "Comparison column", opt(srcOpts("metric"), "— none —"), cd.comp.col),
+          fSel("k-ctagg", "Total rows use", opt(TOTAL_AGGS, "Same as the metric"), cd.comp.totalAgg)
+        ) +
+        row(
+          fText("k-clab", "Comparison label", cd.comp.label, "vs. prior"),
+          fSel("k-cgood", "Direction", GOOD, cd.comp.good),
+          fSel("k-clayout", "Position", LAYOUTS, layout)
+        ) +
+        fChk("k-carrow", "Show up / down arrows", cd.comp.arrows !== false) +
+        fmtFields("k-cfmt", cd.comp.fmt) +
+        sec("Appearance") +
+        row(
+          fClr("k-bg", "Cell background", cd.bg),
+          fClr("k-hbg", "Header background", cd.headBg),
+          fClr("k-fg", "Text colour", cd.fg)
+        ) +
+        row(
+          fSel("k-align", "Align", ALIGNS, cd.align),
+          fNum("k-width", "Min width (px)", cd.width || "", String(S.colWidth || 112))
+        ) +
+        fChk("k-hide", "Hide this column", cd.hide) +
+        note("Leave the colours empty to inherit the column group's colours.");
+
+      openModal("Metric column", body, [
+        { label: "Delete", cls: "danger", fn: function () {
+            var i = idx(S.cols, id);
+            if (i >= 0) S.cols.splice(i, 1);
+            closeModal(); saveSettings();
+          } },
+        { spacer: true },
+        { label: "Cancel", fn: closeModal },
+        { label: "Save", cls: "primary", fn: function () {
+            var lay = v("k-clayout");
+            cd.col = v("k-col");
+            cd.group = v("k-grp");
+            cd.label = document.getElementById("k-lab").value;
+            cd.agg = v("k-agg");
+            cd.totalAgg = v("k-tagg");
+            cd.weightCol = v("k-wcol");
+            cd.fmt = readFmt("k-fmt");
+            cd.comp = {
+              mode: v("k-cmode"),
+              col: v("k-ccol"),
+              agg: cd.agg,
+              totalAgg: v("k-ctagg"),
+              fmt: readFmt("k-cfmt"),
+              good: v("k-cgood"),
+              arrows: vc("k-carrow"),
+              asColumn: lay === "column",
+              inline: lay === "inline",
+              label: document.getElementById("k-clab").value
+            };
+            cd.bg = v("k-bg");
+            cd.headBg = v("k-hbg");
+            cd.fg = v("k-fg");
+            cd.align = v("k-align");
+            cd.width = vn("k-width") || 0;
+            cd.hide = vc("k-hide");
+            closeModal(); saveSettings();
+          } }
+      ], true);
+    }
+
+    /* ============================= group editors ============================= */
+    function openGroupEditor(id) {
+      var g = byId(S.groups, id);
+      if (!g) return;
+      var body =
+        sec("Column group", true) +
+        fText("g-name", "Name", g.name, "e.g. Customer Group Metrics") +
+        fText("g-note", "Sub-heading (optional)", g.note,
+          "e.g. All per customer metrics are divided by total customer count") +
+        row(
+          fClr("g-bg", "Header background", g.bg),
+          fClr("g-fg", "Header text", g.fg),
+          fClr("g-cbg", "Cell background for the whole group", g.cellBg)
+        ) +
+        note("A metric's own colours override the group's. Columns are grouped in the " +
+          "order they appear in the matrix, so move columns next to each other to merge " +
+          "their group header.");
+      openModal("Column group", body, [
+        { label: "Delete group", cls: "danger", fn: function () {
+            var i = idx(S.groups, id);
+            if (i >= 0) S.groups.splice(i, 1);
+            (S.cols || []).forEach(function (c) { if (c.group === id) c.group = ""; });
+            closeModal(); saveSettings();
+          } },
+        { spacer: true },
+        { label: "Cancel", fn: closeModal },
+        { label: "Save", cls: "primary", fn: function () {
+            g.name = document.getElementById("g-name").value;
+            g.note = document.getElementById("g-note").value;
+            g.bg = v("g-bg"); g.fg = v("g-fg"); g.cellBg = v("g-cbg");
+            closeModal(); saveSettings();
+          } }
+      ]);
+    }
+    function openGroupList() {
+      var body = (S.groups || []).length
+        ? '<div class="lst">' + S.groups.map(function (g) {
+            var n = (S.cols || []).filter(function (c) { return c.group === g.id; }).length;
+            return '<div class="it"><span class="sw" style="background:' + esc(g.bg || "#fff") + '"></span>' +
+              '<span class="nm">' + esc(g.name || "(unnamed)") + " &middot; " + n + " metric" +
+              (n === 1 ? "" : "s") + "</span>" +
+              '<button data-ged="' + esc(g.id) + '">Edit</button></div>';
+          }).join("") + "</div>"
+        : note("No column groups yet.");
+      openModal("Column groups", body + '<div style="margin-top:12px"></div>' +
+        note("Give a set of neighbouring metrics one name and one colour. Ungrouped " +
+          "metrics simply get a blank header above them."), [
+        { label: "Add group", fn: function () {
+            var g = Object.assign(clone(GROUP_DEFAULTS), {
+              id: uid("g"), name: "New group", bg: "#d9d9d9", cellBg: ""
+            });
+            S.groups.push(g);
+            saveSettings();
+            openGroupEditor(g.id);
+          } },
+        { spacer: true },
+        { label: "Close", cls: "primary", fn: closeModal }
+      ]);
+    }
+
+    /* ============================ general settings ============================ */
+    var ROW_ORDERS = [
+      { v: "data", t: "As delivered by the element" },
+      { v: "alpha", t: "Alphabetical" },
+      { v: "metric", t: "By a metric" }
+    ];
+    function openGeneral() {
+      var ctxSel = '<div class="field"><label>Context chips (shown under the title)</label>' +
+        '<select id="s-ctx" multiple size="4">' +
+        sourceColumns("all").map(function (id) {
+          return '<option value="' + esc(id) + '"' +
+            ((S.contextCols || []).indexOf(id) >= 0 ? " selected" : "") + ">" + esc(colName(id)) + "</option>";
+        }).join("") + "</select></div>";
+      var body =
+        sec("Title", true) +
+        fText("s-title", "Title", S.title, "e.g. Customer Behavior & Performance Drivers") +
+        fText("s-sub", "Subtitle", S.subtitle, "") +
+        row(fClr("s-tbg", "Title background", S.titleBg), fClr("s-tfg", "Title text", S.titleFg)) +
+        ctxSel +
+        note("Context chips show the first value of a column - handy for echoing the " +
+          "business unit or period the element is filtered to.") +
+        sec("Row grouping") +
+        row(
+          fSel("s-gcol", "Group attribute (vertical band)", opt(srcOpts("attr"), "— none —"), S.groupCol),
+          fSel("s-rcol", "Row attribute", opt(srcOpts("attr"), "— none —"), S.rowCol)
+        ) +
+        note("Both come straight from the element's attribute columns - the grouping, the " +
+          "band and the subtotals are derived automatically. With one attribute the matrix " +
+          "renders flat.") +
+        row(
+          fSel("s-gord", "Group order", [{ v: "data", t: "As delivered" }, { v: "alpha", t: "Alphabetical" }], S.groupOrder),
+          fSel("s-rord", "Row order", ROW_ORDERS, S.rowOrder)
+        ) +
+        row(
+          fSel("s-rordcol", "Sort by metric", opt(mxColOpts(), "— none —"), S.rowOrderCol),
+          fSel("s-rorddir", "Direction", [{ v: "desc", t: "Descending" }, { v: "asc", t: "Ascending" }], S.rowOrderDir)
+        ) +
+        fText("s-rhdr", "Row header label", S.rowHeader, "") +
+        sec("Totals") +
+        row(
+          '<div>' + fChk("s-gt", "Subtotal row per group", S.showGroupTotals) +
+            fText("s-gtl", "Subtotal label", S.totalLabel, "Total") + "</div>",
+          '<div>' + fChk("s-tt", "Grand total row", S.showGrandTotal) +
+            fText("s-ttl", "Grand total label", S.grandLabel, "Grand total") + "</div>"
+        ) +
+        note("Each metric decides how its own total is computed (sum, average, weighted " +
+          "average, or re-aggregating the group's raw rows) in the metric editor.") +
+        sec("Layout") +
+        row(
+          fClr("s-bbg", "Band background", S.bandBg),
+          fClr("s-bfg", "Band text", S.bandFg),
+          fClr("s-lbg", "Row label background", S.labelBg),
+          fClr("s-tbg2", "Total row background", S.totalBg)
+        ) +
+        row(
+          fNum("s-lw", "Row label width (px)", S.labelWidth, "150"),
+          fNum("s-cw", "Default metric width (px)", S.colWidth, "112")
+        ) +
+        fChk("s-rot", "Rotate the group band text", S.bandRotate !== false);
+
+      openModal("Title, rows & layout", body, [
+        { spacer: true },
+        { label: "Cancel", fn: closeModal },
+        { label: "Save", cls: "primary", fn: function () {
+            S.title = document.getElementById("s-title").value;
+            S.subtitle = document.getElementById("s-sub").value;
+            S.titleBg = v("s-tbg"); S.titleFg = v("s-tfg");
+            var sel = document.getElementById("s-ctx");
+            S.contextCols = Array.prototype.filter.call(sel.options, function (o) { return o.selected; })
+              .map(function (o) { return o.value; });
+            S.groupCol = v("s-gcol"); S.rowCol = v("s-rcol");
+            S.groupOrder = v("s-gord"); S.rowOrder = v("s-rord");
+            S.rowOrderCol = v("s-rordcol"); S.rowOrderDir = v("s-rorddir");
+            S.rowHeader = document.getElementById("s-rhdr").value;
+            S.showGroupTotals = vc("s-gt");
+            S.totalLabel = document.getElementById("s-gtl").value;
+            S.showGrandTotal = vc("s-tt");
+            S.grandLabel = document.getElementById("s-ttl").value;
+            S.bandBg = v("s-bbg"); S.bandFg = v("s-bfg");
+            S.labelBg = v("s-lbg"); S.totalBg = v("s-tbg2");
+            S.labelWidth = vn("s-lw") || 150;
+            S.colWidth = vn("s-cw") || 112;
+            S.bandRotate = vc("s-rot");
+            closeModal(); saveSettings();
+          } }
+      ], true);
+    }
+
+    /* ================================= JSON ================================= */
+    function openJson() {
+      var body = '<div class="field"><label>Matrix config (JSON)</label>' +
+        '<textarea id="j-txt" rows="18">' + esc(JSON.stringify(serialize(), null, 2)) + "</textarea></div>" +
+        note("Paste a config to clone this layout onto another element. It is stored " +
+          "across the four config text entries in the editor panel.");
+      openModal("Config JSON", body, [
+        { spacer: true },
+        { label: "Cancel", fn: closeModal },
+        { label: "Apply", cls: "primary", fn: function () {
+            try {
+              S = normalize(JSON.parse(document.getElementById("j-txt").value));
+              closeModal(); saveSettings();
+            } catch (e) {
+              alert("That is not valid JSON: " + e.message);
+            }
+          } }
+      ], true);
+    }
+
+    /* =============================== auto-fill =============================== */
+    var PRIOR_TOKENS = /\b(ly|py|prior|previous|prev|last\s*year|prior\s*year|yoy|lastyear|prioryr|py1|pm|last\s*period|prior\s*period|benchmark|budget|target|plan|forecast)\b/gi;
+    function normName(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
+    function baseName(s) {
+      return normName(String(s || "").replace(PRIOR_TOKENS, " ")).replace(/\s+/g, " ").trim();
+    }
+    function looksPrior(s) {
+      PRIOR_TOKENS.lastIndex = 0;
+      return PRIOR_TOKENS.test(String(s || ""));
+    }
+    function guessFmt(id) {
+      var f = (COLUMNS[id] || {}).format || {};
+      var n = normName(colName(id));
+      if (f.type === "percent" || /(\brate\b|\bpct\b|percent|penetration|share|margin)/.test(n)) {
+        return { type: "percent", decimals: 1, prefix: "", suffix: "", scale: 1 };
+      }
+      if (f.type === "currency" || /(sales|revenue|profit|cost|spend|amount|dollars|\bgmv\b)/.test(n)) {
+        return { type: "currency", decimals: /per\s|avg|average|ticket/.test(n) ? 2 : 0,
+          prefix: "", suffix: "", scale: 1 };
+      }
+      if (/(count|customers|tickets|visits|orders|units|volume)/.test(n)) {
+        return { type: "number", decimals: /\bper\b|avg|average/.test(n) ? 1 : 0,
+          prefix: "", suffix: "", scale: 1 };
+      }
+      return { type: "auto", decimals: null, prefix: "", suffix: "", scale: 1 };
+    }
+    // Add every metric in the element, pairing "... LY / prior / budget" columns as
+    // the comparison for their base metric instead of giving them their own column.
+    function autofill() {
+      var metrics = sourceColumns("metric");
+      var attrs = sourceColumns("attr");
+      var weight = "";
+      metrics.forEach(function (id) {
+        if (!weight && !looksPrior(colName(id)) && /\bcount\b|customers|members|accounts/.test(normName(colName(id)))) {
+          weight = id;
+        }
+      });
+      if (!S.groupCol && !S.rowCol && attrs.length) {
+        S.groupCol = attrs.length > 1 ? attrs[0] : "";
+        S.rowCol = attrs.length > 1 ? attrs[1] : attrs[0];
+      }
+      var baseOf = {};
+      metrics.forEach(function (id) {
+        if (!looksPrior(colName(id))) baseOf[baseName(colName(id))] = id;
+      });
+      var pairFor = {};       // base metric id -> prior column id
+      var skip = {};
+      metrics.forEach(function (id) {
+        if (!looksPrior(colName(id))) return;
+        var b = baseOf[baseName(colName(id))];
+        if (b && b !== id && !pairFor[b]) { pairFor[b] = id; skip[id] = 1; }
+      });
+      var used = {};
+      (S.cols || []).forEach(function (c) { used[c.col] = 1; if (c.comp && c.comp.col) used[c.comp.col] = 1; });
+      var added = 0;
+      metrics.forEach(function (id) {
+        if (skip[id] || used[id]) return;
+        var fmt = guessFmt(id);
+        var ratio = fmt.type === "percent" || /\bper\b|avg|average|rate|margin/.test(normName(colName(id)));
+        var cd = Object.assign(clone(COL_DEFAULTS), {
+          id: uid(),
+          col: id,
+          label: colName(id),
+          agg: "first",
+          totalAgg: ratio ? "wavg" : "sum",
+          weightCol: ratio && weight !== id ? weight : "",
+          fmt: fmt
+        });
+        if (pairFor[id]) {
+          cd.comp = Object.assign(clone(COL_DEFAULTS.comp), {
+            mode: "pct",
+            col: pairFor[id],
+            agg: "first",
+            label: "",
+            fmt: { type: "percent", decimals: 1, prefix: "", suffix: "", scale: 1 }
+          });
+        }
+        S.cols.push(cd);
+        added++;
+      });
+      saveSettings();
+      if (!added) {
+        openModal("Nothing to add", note("Every numeric column in the element is already in " +
+          "the matrix. Use \"+ metric\" to add one manually, or click a header to edit it."),
+          [{ spacer: true }, { label: "Close", cls: "primary", fn: closeModal }]);
+      }
+    }
+
+    /* =============================== toolbar =============================== */
+    document.addEventListener("click", function (e) {
+      var tb = e.target.closest("[data-tb]");
+      if (!tb) return;
+      var what = tb.getAttribute("data-tb");
+      if (what === "general") openGeneral();
+      else if (what === "groups") openGroupList();
+      else if (what === "json") openJson();
+      else if (what === "autofill") autofill();
+      else if (what === "addcol") {
+        var cd = Object.assign(clone(COL_DEFAULTS), { id: uid() });
+        var last = (S.cols || [])[S.cols.length - 1];
+        if (last) cd.group = last.group;
+        S.cols.push(cd);
+        saveSettings();
+        openColEditor(cd.id);
+      }
+    });
+
+    modalBody.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-ged]");
+      if (b) openGroupEditor(b.getAttribute("data-ged"));
+    });
+
+    /* ========================= in-table interactions ========================= */
+    function move(list, id, dir) {
+      var i = idx(list, id);
+      if (i < 0) return;
+      var j = i + dir;
+      if (j < 0 || j >= list.length) return;
+      var t = list[i]; list[i] = list[j]; list[j] = t;
+    }
+    // Moving a group re-orders every column that belongs to it, as a block.
+    function moveGroup(gid, dir) {
+      var blocks = [], cur = null;
+      (S.cols || []).forEach(function (c) {
+        var g = c.group || "";
+        if (!cur || cur.g !== g) { cur = { g: g, cols: [] }; blocks.push(cur); }
+        cur.cols.push(c);
+      });
+      var i = -1;
+      blocks.forEach(function (b, k) { if (b.g === gid && i < 0) i = k; });
+      if (i < 0) return;
+      var j = i + dir;
+      if (j < 0 || j >= blocks.length) return;
+      var t = blocks[i]; blocks[i] = blocks[j]; blocks[j] = t;
+      S.cols = blocks.reduce(function (a, b) { return a.concat(b.cols); }, []);
+      // keep the group list in the same order as the columns
+      var seen = {}, order = [];
+      S.cols.forEach(function (c) {
+        if (c.group && !seen[c.group]) { seen[c.group] = 1; order.push(byId(S.groups, c.group)); }
+      });
+      (S.groups || []).forEach(function (g) { if (!seen[g.id]) order.push(g); });
+      S.groups = order.filter(Boolean);
+    }
+    function ref(x) {
+      if (!x) return null;
+      return typeof x === "string" ? x : (x.controlId || x.variableId || x.name || null);
+    }
+    scrollEl.addEventListener("click", function (e) {
+      var edit = !!CONFIG.editMode;
+      if (edit) {
+        var ordC = e.target.closest("[data-move]");
+        if (ordC) {
+          move(S.cols, ordC.getAttribute("data-col"), parseInt(ordC.getAttribute("data-move"), 10));
+          saveSettings();
+          return;
+        }
+        var ordG = e.target.closest("[data-gmove]");
+        if (ordG) {
+          moveGroup(ordG.getAttribute("data-grp"), parseInt(ordG.getAttribute("data-gmove"), 10));
+          saveSettings();
+          return;
+        }
+        var th = e.target.closest("th[data-col]");
+        if (th) return openColEditor(th.getAttribute("data-col"));
+        var tg = e.target.closest("th[data-grp]");
+        if (tg) return openGroupEditor(tg.getAttribute("data-grp"));
+        return;
+      }
+      var tr = e.target.closest("tr.pick");
+      if (!tr) return;
+      var g = tr.getAttribute("data-g"), r = tr.getAttribute("data-r");
+      var key = g + "" + r;
+      var on = selectedRow !== key;
+      selectedRow = on ? key : null;
+      var rv = ref(CONFIG.rowVar), gv = ref(CONFIG.groupVar);
+      try {
+        if (rv) client.config.setVariable(rv, on ? r : "");
+        if (gv) client.config.setVariable(gv, on ? (g === " all" ? "" : g) : "");
+        if (CONFIG.onSelect) client.config.triggerAction("onSelect");
+      } catch (err) {
+        console.warn("row select failed:", err);
+      }
+      render();
+    });
+    titleEl.addEventListener("click", function () { if (CONFIG.editMode) openGeneral(); });
+
+    /* ============================ data plumbing ============================ */
+    function resubscribe(source) {
+      if (source === curSource) return;
+      if (unsubData) { unsubData(); unsubData = null; }
+      if (unsubCols) { unsubCols(); unsubCols = null; }
+      curSource = source;
+      COLUMNS = {}; DATA = {}; AGG_CACHE = {};
+      if (!source) return;
+      unsubCols = client.elements.subscribeToElementColumns(source, function (cols) {
+        COLUMNS = cols || {};
+        renderAll();
+      });
+      unsubData = client.elements.subscribeToElementData(source, function (data) {
+        DATA = data || {};
+        AGG_CACHE = {};
+        renderAll();
+      });
+    }
+    function configIsReal(cfg) {
+      if (!cfg) return false;
+      if (cfg.source) return true;
+      for (var i = 0; i < CHUNK_KEYS.length; i++) {
+        if (String(cfg[CHUNK_KEYS[i]] || "").trim()) return true;
+      }
+      return false;
+    }
+    client.config.subscribe(function (cfg) {
+      CONFIG = cfg || {};
+      var real = configIsReal(CONFIG);
+      if (real) sawConfig = true;
+      // Sigma fires an empty config on load; don't let it wipe the local preview.
+      if (demoMode && !real) return;
+      demoMode = false;
+      S = loadSettings(CONFIG);
+      resubscribe(CONFIG.source);
+      renderAll();
+    });
+
+    var rzT = null;
+    window.addEventListener("resize", function () {
+      clearTimeout(rzT);
+      rzT = setTimeout(renderAll, 120);
+    });
+
+    /* ============================ local preview ============================
+       Opened outside Sigma (or no config ever arrives), the plugin renders a
+       sample matrix so the layout can be checked in a browser.
+       ====================================================================== */
+    function demoBoot() {
+      if (demoMode) return;
+      demoMode = true;
+
+      var seg = ["Commercial", "Commercial", "Commercial", "Commercial", "Commercial", "Casual", "Casual"];
+      var grp = ["Aggregator", "Fleet", "Non-Discounted", "Unclassified", "Non-Loyalty", "Loyalty", "Non-Loyalty"];
+      var share = [0.073, 0.371, 0.086, 0.014, 0.045, 0.096, 0.315];
+      var sharePP = [0.010, 0.041, -0.016, -0.004, -0.003, 0.013, -0.041];
+      var cnt = [63829, 426292, 122302, 95495, 244361, 1364390, 10101934];
+      var cntChg = [-0.002, 0.021, 0.073, -0.062, 0.006, 0.287, 0.014];
+      var pen = [0.895, 0.889, 0.801, 0.738, 0.071, 0.573, 0.586];
+      var penPP = [0.013, 0.002, 0.003, 0.037, -0.019, 0.019, 0.011];
+      var profit = [2360671, 18375846, 2922401, 1602259, 281053, 12528389, 44196571];
+      var profitChg = [0.139, 0.114, 0.113, 0.077, -0.208, 0.437, 0.057];
+      var ppc = [36.98, 43.11, 23.89, 16.78, 1.15, 9.18, 4.38];
+      var ppcChg = [0.006, -0.032, -0.171, -0.194, -0.929, -0.381, -0.401];
+      var sales = [5500000, 42900000, 6700000, 3900000, 600000, 31500000, 100800000];
+      var salesChg = [0.142, 0.110, 0.104, 0.057, -0.237, 0.367, 0.043];
+      var tpc = [9.4, 9.3, 4.4, 3.4, 0.2, 2.1, 0.9];
+      var tpcChg = [0.202, 0.099, 0.009, 0.127, -0.283, 0.058, 0.008];
+      function prior(cur, chg) { return cur.map(function (x, i) { return x / (1 + chg[i]); }); }
+      function less(cur, pp) { return cur.map(function (x, i) { return x - pp[i]; }); }
+
+      COLUMNS = {
+        SEG: { name: "Segment", columnType: "text" },
+        CG: { name: "Customer Group", columnType: "text" },
+        BU: { name: "Business Unit", columnType: "text" },
+        SH: { name: "Customer Share of Total Profit %", columnType: "number" },
+        SHP: { name: "Customer Share of Total Profit % LY", columnType: "number" },
+        CN: { name: "Total Customer Count", columnType: "number" },
+        CNP: { name: "Total Customer Count LY", columnType: "number" },
+        PN: { name: "Inside Store Customer Penetration", columnType: "number" },
+        PNP: { name: "Inside Store Customer Penetration LY", columnType: "number" },
+        PF: { name: "Total Inside Store Profit", columnType: "number" },
+        PFP: { name: "Total Inside Store Profit LY", columnType: "number" },
+        PC: { name: "Inside Store Profit per Customer", columnType: "number" },
+        PCP: { name: "Inside Store Profit per Customer LY", columnType: "number" },
+        SL: { name: "Inside Store Sales", columnType: "number" },
+        SLP: { name: "Inside Store Sales LY", columnType: "number" },
+        TC: { name: "Inside Store Tickets per Customer", columnType: "number" },
+        TCP: { name: "Inside Store Tickets per Customer LY", columnType: "number" }
+      };
+      DATA = {
+        SEG: seg, CG: grp, BU: seg.map(function () { return "Inside Store"; }),
+        SH: share, SHP: less(share, sharePP),
+        CN: cnt, CNP: prior(cnt, cntChg),
+        PN: pen, PNP: less(pen, penPP),
+        PF: profit, PFP: prior(profit, profitChg),
+        PC: ppc, PCP: prior(ppc, ppcChg),
+        SL: sales, SLP: prior(sales, salesChg),
+        TC: tpc, TCP: prior(tpc, tpcChg)
+      };
+      AGG_CACHE = {};
+
+      function pp(colId, priorId, label, group, cellBg, totalAgg) {
+        return {
+          id: uid(), col: colId, label: label, group: group,
+          agg: "first", totalAgg: totalAgg || "wavg", weightCol: "CN",
+          bg: cellBg, headBg: "", fg: "", align: "center", width: 0,
+          fmt: { type: "percent", decimals: 1, prefix: "", suffix: "", scale: 1 },
+          comp: {
+            mode: "delta", col: priorId, agg: "first", totalAgg: "",
+            fmt: { type: "number", decimals: 1, prefix: "", suffix: " pp", scale: 100 },
+            good: "up", arrows: true, asColumn: false, inline: false, label: ""
+          }
+        };
+      }
+      function metric(colId, priorId, label, group, cellBg, fmt, totalAgg, weightCol) {
+        return {
+          id: uid(), col: colId, label: label, group: group,
+          agg: "first", totalAgg: totalAgg, weightCol: weightCol || "",
+          bg: cellBg, headBg: "", fg: "", align: "center", width: 0,
+          fmt: fmt,
+          comp: {
+            mode: "pct", col: priorId, agg: "first", totalAgg: "",
+            fmt: { type: "percent", decimals: 1, prefix: "", suffix: "", scale: 1 },
+            good: "up", arrows: true, asColumn: false, inline: false, label: ""
+          }
+        };
+      }
+      var PINK = "#fae3e3", PINKH = "#f3c9c9", ORANGE = "#fbe8d8", ORANGEH = "#e8d5c4",
+        YELLOW = "#f8f4d8", GREY = "#d9d9d9";
+      void ORANGEH;
+      S = normalize({
+        title: "Customer Behavior & Performance Drivers",
+        titleBg: "#FFE100",
+        contextCols: ["BU"],
+        groupCol: "SEG",
+        rowCol: "CG",
+        showGroupTotals: true,
+        totalLabel: "Total",
+        labelWidth: 150,
+        groups: [
+          { id: "g1", name: "Customer Group Metrics", bg: PINKH, cellBg: PINK },
+          { id: "g2", name: "Business Unit Metrics",
+            note: "All per customer metrics are divided by total customer count", bg: GREY }
+        ],
+        cols: [
+          pp("SH", "SHP", "Customer Share of Total Profit %", "g1", PINK, "sum"),
+          metric("CN", "CNP", "Total Customer Count", "g1", PINK,
+            { type: "number", decimals: 0, prefix: "", suffix: "", scale: 1 }, "sum"),
+          pp("PN", "PNP", "Inside Store Customer Penetration", "g2", ORANGE),
+          metric("PF", "PFP", "Total Inside Store Profit", "g2", ORANGE,
+            { type: "currency", decimals: 0, prefix: "", suffix: "", scale: 1 }, "sum"),
+          metric("PC", "PCP", "Inside Store Profit per Customer", "g2", ORANGE,
+            { type: "currency", decimals: 2, prefix: "", suffix: "", scale: 1 }, "wavg", "CN"),
+          metric("SL", "SLP", "Inside Store Sales", "g2", YELLOW,
+            { type: "compact", decimals: 1, prefix: "$", suffix: "", scale: 1 }, "sum"),
+          metric("TC", "TCP", "Inside Store Tickets per Customer", "g2", YELLOW,
+            { type: "number", decimals: 1, prefix: "", suffix: "", scale: 1 }, "wavg", "CN")
+        ]
+      });
+      CONFIG = { editMode: true, columns: Object.keys(COLUMNS) };
+      renderAll();
+    }
+
+    // Local preview: top-level (opened straight from disk / a static server) or
+    // any URL carrying ?demo=1. Never kicks in once a real config has arrived.
+    var wantDemo = window.parent === window || /[?&]demo=1/.test(location.search || "");
+    if (wantDemo) setTimeout(function () { if (!sawConfig) demoBoot(); }, 400);
+  })();
+  </script>
+</body>
+</html>
